@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Join Game</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module">
+    import { connect } from "./ws.js";
+
+    const ws = connect();
+
+    window.onload = () => {
+      const joinBtn = document.getElementById("join");
+      const codeInput = document.getElementById("code");
+      const nameInput = document.getElementById("name");
+      const joinContainer = document.getElementById("join-container");
+
+      const statusBox = document.getElementById("status");
+      const questionBox = document.getElementById("question");
+      const timerBox = document.getElementById("timer");
+
+      let timerInterval = null;
+
+      /* Store player identity so next questions work */
+      let playerCode = null;
+      let playerName = null;
+
+      joinBtn.onclick = () => {
+        if (!codeInput.value.trim() || !nameInput.value.trim()) {
+          statusBox.textContent = "Enter a game code and name.";
+          statusBox.classList.add("status-error");
+          return;
+        }
+        statusBox.classList.remove("status-error");
+
+        ws.send(JSON.stringify({
+          type: "join_game",
+          code: codeInput.value.trim(),
+          name: nameInput.value.trim()
+        }));
+      };
+
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        /* ------------------------------
+           JOINED SUCCESSFULLY
+        ------------------------------ */
+        if (data.type === "joined_successfully") {
+          playerCode = codeInput.value.trim();
+          playerName = nameInput.value.trim();
+
+          joinContainer.classList.add("fade-out-up");
+
+          setTimeout(() => {
+            joinContainer.classList.add("hidden");
+
+            statusBox.classList.add("fullscreen-message");
+            statusBox.classList.add("fade-in");
+            statusBox.innerHTML = `
+              <div class="waiting-host">
+                <h2>Waiting for host…</h2>
+                <div class="dots-loading">
+                  <span></span><span></span><span></span>
+                </div>
+              </div>
+            `;
+          }, 250);
+        }
+
+        /* ------------------------------
+           ERROR
+        ------------------------------ */
+        if (data.type === "error") {
+          statusBox.textContent = data.message;
+          statusBox.classList.add("status-error");
+        }
+
+        /* ------------------------------
+           GAME STARTED
+        ------------------------------ */
+        if (data.type === "game_started") {
+          statusBox.classList.remove("status-error");
+          statusBox.classList.add("fade-in");
+          statusBox.textContent = "Get ready!";
+        }
+
+        /* ------------------------------
+           QUESTION RECEIVED
+        ------------------------------ */
+        if (data.type === "question") {
+          statusBox.textContent = "";
+          statusBox.classList.remove("fullscreen-message");
+
+          /* FIX: Reset animations so new question renders correctly */
+          questionBox.classList.remove("fade-out-down");
+          questionBox.classList.remove("fade-in-up");
+          void questionBox.offsetWidth; /* Force reflow */
+          questionBox.classList.add("fade-in-up");
+
+          /* Reset timer */
+          if (timerInterval) clearInterval(timerInterval);
+          let timeLeft = data.duration;
+          timerBox.textContent = "Time left: " + timeLeft;
+          timerBox.classList.remove("timer-warning");
+
+          timerInterval = setInterval(() => {
+            timeLeft--;
+            timerBox.textContent = "Time left: " + timeLeft;
+
+            if (timeLeft <= 5) {
+              timerBox.classList.add("timer-warning");
+            }
+
+            if (timeLeft <= 0) {
+              clearInterval(timerInterval);
+              timerBox.classList.remove("timer-warning");
+              timerBox.textContent = "Time's up!";
+              questionBox.classList.add("fade-out-down");
+            }
+          }, 1000);
+
+          /* Render answer buttons */
+          questionBox.innerHTML = `
+            <div class="answer-grid">
+              ${data.choices
+                .map(
+                  (choice, idx) => `
+                <button class="answer-btn" data-index="${idx}">
+                  <span class="answer-label">${String.fromCharCode(65 + idx)}</span>
+                  <span class="answer-text">${choice}</span>
+                </button>
+              `
+                )
+                .join("")}
+            </div>
+          `;
+
+          /* Handle answer click */
+          document.querySelectorAll(".answer-btn").forEach(btn => {
+            btn.onclick = () => {
+              const choice = btn.querySelector(".answer-text").textContent;
+
+              ws.send(JSON.stringify({
+                type: "answer",
+                code: playerCode,
+                name: playerName,
+                choice
+              }));
+
+              document.querySelectorAll(".answer-btn").forEach(b => {
+                b.disabled = true;
+                b.classList.add("answer-disabled");
+              });
+
+              btn.classList.add("answer-selected");
+
+              statusBox.classList.add("fade-in");
+              statusBox.textContent = "Answer submitted! Waiting for others…";
+            };
+          });
+        }
+
+        /* ------------------------------
+           LEADERBOARD (client waits)
+        ------------------------------ */
+        if (data.type === "leaderboard") {
+          questionBox.classList.remove("fade-in-up");
+          questionBox.classList.add("fade-in");
+
+          questionBox.innerHTML = `
+            <div class="waiting-next">
+              <h2>Waiting for next question…</h2>
+              <div class="dots-loading">
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+          `;
+
+          statusBox.textContent = "";
+        }
+
+        /* ------------------------------
+           GAME OVER
+        ------------------------------ */
+        if (data.type === "game_over") {
+          questionBox.classList.remove("fade-in");
+          questionBox.classList.add("fade-in-up");
+
+          questionBox.innerHTML = `
+            <div class="game-over-card">
+              <h2>Game Over</h2>
+              <p>Thanks for playing!</p>
+            </div>
+          `;
+
+          timerBox.textContent = "";
+        }
+      };
+    };
+  </script>
+</head>
+
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <h1 class="app-title">Join Game</h1>
+    </header>
+
+    <main class="app-main">
+      <section id="join-container" class="card fade-in">
+        <div class="card-body">
+          <input id="code" class="text-input" placeholder="Game Code"><br><br>
+          <input id="name" class="text-input" placeholder="Your Name"><br><br>
+          <button id="join" class="primary-btn">Join</button>
+        </div>
+        <div id="status" class="status-display"></div>
+      </section>
+
+      <section id="game-ui" class="card">
+        <div id="timer" class="timer-display"></div>
+        <div id="question" class="question-display"></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

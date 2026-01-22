@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Host Game</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module">
+    import { connect } from "./ws.js";
+
+    const ws = connect();
+
+    window.onload = () => {
+      const createBtn = document.getElementById("create");
+      const startBtn = document.getElementById("start");
+      const nextBtn = document.getElementById("next");
+      const codeDisplay = document.getElementById("code");
+      const playersList = document.getElementById("players");
+      const playersHeader = document.getElementById("players-header");
+      const statusBox = document.getElementById("status");
+      const timerBox = document.getElementById("timer");
+      const mainContainer = document.getElementById("main-container");
+      const lobbyContainer = document.getElementById("lobby-container");
+      const gameContainer = document.getElementById("game-container");
+
+      let currentCode = null;
+      let timerInterval = null;
+
+      nextBtn.style.display = "none";
+
+      createBtn.onclick = () => {
+        ws.send(JSON.stringify({ type: "create_game" }));
+      };
+
+      startBtn.onclick = () => {
+        if (!currentCode) return;
+        ws.send(JSON.stringify({ type: "start_game", code: currentCode }));
+      };
+
+      nextBtn.onclick = () => {
+        if (!currentCode) return;
+        ws.send(JSON.stringify({ type: "next_question", code: currentCode }));
+      };
+
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        if (data.type === "game_created") {
+          currentCode = data.code;
+          codeDisplay.textContent = data.code;
+          statusBox.textContent = "Waiting for players...";
+          mainContainer.classList.add("fade-in");
+        }
+
+        if (data.type === "player_joined") {
+          const li = document.createElement("li");
+          li.textContent = data.name;
+          li.classList.add("list-item-appear");
+          playersList.appendChild(li);
+        }
+
+        if (data.type === "game_started") {
+          statusBox.textContent = "Game Started!";
+          lobbyContainer.classList.add("fade-out-down");
+
+          setTimeout(() => {
+            lobbyContainer.classList.add("hidden");
+            gameContainer.classList.remove("hidden");
+            gameContainer.classList.add("fade-in-up");
+          }, 250);
+
+          createBtn.style.display = "none";
+          startBtn.style.display = "none";
+          playersList.style.display = "none";
+          playersHeader.style.display = "none";
+          nextBtn.style.display = "inline-block";
+        }
+
+        if (data.type === "question") {
+          statusBox.classList.remove("fade-in");
+          statusBox.classList.remove("fade-out-down");
+          statusBox.classList.add("fade-in");
+
+          statusBox.innerHTML = `
+            <div class="host-question">${data.text}</div>
+          `;
+
+          if (timerInterval) clearInterval(timerInterval);
+          let timeLeft = data.duration;
+          timerBox.textContent = "Time left: " + timeLeft;
+          timerBox.classList.remove("timer-warning");
+
+          timerInterval = setInterval(() => {
+            timeLeft--;
+            timerBox.textContent = "Time left: " + timeLeft;
+
+            if (timeLeft <= 5) {
+              timerBox.classList.add("timer-warning");
+            }
+
+            if (timeLeft <= 0) {
+              clearInterval(timerInterval);
+              timerBox.classList.remove("timer-warning");
+              timerBox.textContent = "Time's up!";
+            }
+          }, 1000);
+        }
+
+        if (data.type === "leaderboard") {
+          statusBox.classList.remove("fade-in");
+          statusBox.classList.add("fade-in-up");
+
+          statusBox.innerHTML = `
+            <h2 class="section-title">Leaderboard</h2>
+            <div class="leaderboard">
+              ${data.leaderboard
+                .map(
+                  (p, index) => `
+                <div class="leaderboard-row">
+                  <span class="leaderboard-rank">#${index + 1}</span>
+                  <span class="leaderboard-name">${p.name}</span>
+                  <span class="leaderboard-score">${p.score}</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          `;
+        }
+
+        if (data.type === "game_over") {
+          statusBox.classList.remove("fade-in-up");
+          statusBox.classList.add("fade-in");
+
+          statusBox.innerHTML = `
+            <h2 class="section-title">Game Over</h2>
+            <h3 class="section-subtitle">Final Leaderboard</h3>
+            <div class="leaderboard">
+              ${data.leaderboard
+                .map(
+                  (p, index) => `
+                <div class="leaderboard-row">
+                  <span class="leaderboard-rank">#${index + 1}</span>
+                  <span class="leaderboard-name">${p.name}</span>
+                  <span class="leaderboard-score">${p.score}</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          `;
+          timerBox.textContent = "";
+          nextBtn.style.display = "none";
+        }
+      };
+    };
+  </script>
+</head>
+
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <h1 class="app-title">Host Game</h1>
+    </header>
+
+    <main id="main-container" class="app-main fade-in">
+      <section id="lobby-container" class="card">
+        <div class="card-header">
+          <button id="create" class="primary-btn">Create Game</button>
+          <button id="start" class="secondary-btn">Start Game</button>
+        </div>
+
+        <div class="code-block">
+          <div class="code-label">Game Code</div>
+          <div class="big-code" id="code">------</div>
+        </div>
+
+        <h3 id="players-header" class="section-title">Players Joined</h3>
+        <ul id="players" class="players-list"></ul>
+      </section>
+
+      <section id="game-container" class="card hidden">
+        <div class="card-header">
+          <div id="timer" class="timer-display"></div>
+          <button id="next" class="secondary-btn">Next Question</button>
+        </div>
+        <div id="status" class="status-display"></div>
+      </section>
+
+      </section>
+    </main>
+  </div>
+</body>
+</html>
